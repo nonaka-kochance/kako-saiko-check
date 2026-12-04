@@ -215,7 +215,7 @@ button { cursor: pointer; }
         <li>中1と年度の途中で入った生徒は、今年度最初のテストが基準点です。</li>
         <li>「受講科目で過去最高」は、受講している科目がすべて達成のときです。</li>
         <li>中高一貫校の生徒は対象外です。</li>
-        <li>受講科目不明は、授業の記録に国・社・数・理・英がない生徒です。</li>
+        <li>受講科目不明は、受講科目タブ（通常コースのクラス・個別。体験コマを除く）に国・社・数・理・英がない生徒です。</li>
         <li>判定不可は、比べる点数がまだない生徒です。</li>
         <li>成績表への登録漏れは、在籍になっているのに★◯年度卒業生・テスト成績に名前がない生徒です。</li>
         <li>成績表での削除漏れは、★◯年度卒業生・テスト成績に名前があるのに、在籍になっていない生徒です（退会の可能性）。</li>
@@ -411,9 +411,9 @@ dash.loader('g1_tests', {
     return rows;
   },
 });
-// 「クラス」「個別」タブ（ICCの授業記録）。見出しで列を探し、授業ごとの行に（校舎・生徒ID・学年・科目だけ使う）
+// 「受講科目」タブ（受講契約）から コード.gs が作った クラス・個別 の2つの表。見出しで列を探し、行に（校舎・生徒ID・学年・科目だけ使う）
 const lessonLoader = (tab) => ({
-  description: '「' + tab + '」タブ（ICCの授業記録）の見出しで列を探し、授業ごとの行に（校舎・生徒ID・学年・科目だけ使う）。',
+  description: '「受講科目」タブの' + tab + 'の行（通常コース）の見出しで列を探し、行に（校舎・生徒ID・学年・科目だけ使う）。',
   fn: ({ answer }) => {
     const a = typeof answer === 'string' ? JSON.parse(answer) : answer;
     if (!a || !Array.isArray(a.values)) throw new Error('シートの値が読めませんでした: ' + Object.keys(a || {}).join(', '));
@@ -421,7 +421,7 @@ const lessonLoader = (tab) => ({
     const head = (v[0] || []).map((h) => String(h).trim());
     const ix = (n) => head.indexOf(n);
     const iS = ix('校舎'), iId = ix('生徒ID'), iG = ix('学年'), iK = ix('科目');
-    if ([iS, iId, iG, iK].some((x) => x < 0)) throw new Error('「' + tab + '」タブに 校舎・生徒ID・学年・科目 の見出しが見つかりません');
+    if ([iS, iId, iG, iK].some((x) => x < 0)) throw new Error('「受講科目」タブ（' + tab + '）に 校舎・生徒ID・学年・教科 の見出しが見つかりません');
     return v.slice(1).filter((r) => r && String(r[iId] ?? '').trim()).map((r) => ({
       生徒ID: String(r[iId] ?? '').trim(), 学年: String(r[iG] ?? '').trim(), 校舎: String(r[iS] ?? '').trim(), 科目: String(r[iK] ?? '').trim(),
     }));
@@ -508,7 +508,7 @@ dash.calc('gone', {
 dash.calc('courses', {
   inputs: ['class_lessons', 'kobetsu_lessons'],
   title: '受講科目（クラス・個別）',
-  description: '「クラス」「個別」タブの授業を、生徒ID・学年・校舎ごとにまとめ、授業がある科目（国・社・数・理・英。英語演習・数学演習も含む）を受講科目とする。',
+  description: '「受講科目」タブ（通常コースのクラス・個別）を、生徒ID・学年・校舎ごとにまとめ、契約がある教科（国・社・数・理・英。英語演習・数学演習も含む）を受講科目とする。',
   fn: (class_lessons, kobetsu_lessons) => {
     const groups = new Map();
     for (const [kind, rows] of [['クラス', class_lessons], ['個別', kobetsu_lessons]]) {
@@ -572,16 +572,16 @@ dash.calc('judge', {
         cands = cands.filter((c) => c.gr === grade);
         // 同じ生徒が複数の教室に載っている（併用）ときは、すべての行の受講科目を合わせる
         const merge = (rows) => (rows.length ? { ...rows[0], 最新受講状況: rows.map((c) => c.最新受講状況).join(' '), 校舎一覧: rows.map((c) => c.校舎), 行一覧: rows } : null);
-        // 「クラス」「個別」タブは生徒IDで照合する（氏名は使わない）
+        // 「受講科目」タブは生徒IDで照合する（氏名は使わない）
         const hit = cands.length ? merge(cands) : null;
         // わさだPassion+・福間南Passion+ の生徒は、受講状況に関わらず5科目すべてを受講科目とする
         const ALL5_ROOMS = ['わさだPassion+', '福間南Passion+'];
         const all5 = ALL5_ROOMS.includes(String(s0.教室 || '').replace(/＋/g, '+').trim());
-        // 教室はテストのタブが正。「クラス」「個別」タブの行のうち、テストのタブと同じ教室の行の科目だけを使う
+        // 教室はテストのタブが正。「受講科目」タブの行のうち、テストのタブと同じ教室の行の科目だけを使う
         // （違う校舎の行も、同じ校舎でもPassion／Spiritsが違う行も見ない。同じ教室の行がなければ受講科目不明）
         // 書き方の違い（＋と+、P→Passion、S→Spirits）はそろえる。明野と明野アクロスは別の教室。
         // 種別（Passion／Spirits）が書かれていない教室名は、その校舎のどちらの種別とも同じ教室とみなす
-        // 「クラス」「個別」タブには明野アクロスの校舎がなく、明野アクロスの生徒（Passion・Spirits）は「明野Spirits」の行に入っている。
+        // 「受講科目」タブには明野アクロスの校舎がなく、明野アクロスの生徒（Passion・Spirits）は「明野Spirits」の行に入っている。
         // そのため、テストのタブで明野アクロスの生徒は「明野Spirits」の行で受講科目を判断する
         const roomKey = (s) => {
           const x = String(s || '').replace(/＋/g, '+').replace(/\s/g, '');
@@ -597,7 +597,7 @@ dash.calc('judge', {
         const own = hit ? (hit.行一覧 || [hit]).filter((c) => sameRoom(c.校舎, s0.教室)) : [];
         const ownStatus = own.map((c) => c.最新受講状況).join(' ');
         const taken = all5 ? SUBJ.slice() : own.length ? subjOf(ownStatus) : [];
-        // 「クラス」「個別」タブに同じ教室の授業がない（国・社・数・理・英の授業がない）→ 受講科目不明
+        // 「受講科目」タブに同じ教室の契約がない（国・社・数・理・英がない）→ 受講科目不明
         const known = all5 || (!!hit && taken.length > 0);
         const d3sum = (arr) => arr.reduce((t, x) => t + x[1], 0);
         // 画面の教室名は Passion→P、Spirits→S と短く表記する（例：わさだDesakiPassion → わさだDesakiP、わさだPassion+ → わさだP+）
@@ -728,7 +728,7 @@ dash.calc('summary', {
     all_ok: { title: '全5科目で 達成した生徒', f: (r) => r.在籍 === '在籍' && r['全科目判定_' + MODE] === '達成', five: true },
     known: { title: '判定した在籍生', f: (r) => r.在籍 === '在籍' },
     every: { title: '全員', f: () => true },
-    unknown: { title: '受講科目不明の生徒', note: '授業の記録に国・社・数・理・英がない生徒です。', f: (r) => r.在籍 !== '在籍', five: true },
+    unknown: { title: '受講科目不明の生徒', note: '受講科目タブ（通常コースのクラス・個別。体験コマを除く）に国・社・数・理・英がない生徒です。', f: (r) => r.在籍 !== '在籍', five: true },
     na: { title: '判定不可の生徒', note: '比べる点数がまだない生徒です。', f: (r) => r.在籍 === '在籍' && r['取得判定_' + MODE] === '判定不可' },
     missing: { title: '成績表への登録漏れ', note: '在籍になっているのに★◯年度卒業生・テスト成績に名前がない生徒です。', src: 'missing' },
     gone: { title: '成績表での削除漏れ', note: '★◯年度卒業生・テスト成績に名前があるのに、在籍になっていない生徒です（退会の可能性）。', src: 'gone' },

@@ -2,8 +2,10 @@
  * 定期テスト 過去最高チェック（スマホ版専用の Webアプリ）
  *
  * データ元：Googleスプレッドシート「定期テスト 過去最高チェック（自動更新）」の
- *           中3定期テスト・中2定期テスト・中1定期テスト・クラス・個別 の5つのタブと、生徒の名簿タブ（登録漏れチェック用）。
- * 受講科目は「クラス」「個別」タブ（ICCの授業記録）で、授業がある科目から判断します（2026-11-10 変更）。
+ *           中3定期テスト・中2定期テスト・中1定期テスト・受講科目 の4つのタブと、生徒の名簿タブ（登録漏れチェック用）。
+ * 受講科目は「受講科目」タブ（受講契約の一覧）で判断します（2026-11-26 変更。それまでは「クラス」「個別」タブの授業記録。この2つのタブは使わない）。
+ *   使う行：タイプが 1（通常コース）で、授業形態が「クラス」か「個別」の行。冬期・夏期講習（タイプ4・2）と
+ *   集団個別（速読・新国語など）は読まない。契約区分「体験コマ」の行も読まない。科目は「教科」の列。
  * 画面を開くたびに最新の値を読み込むので、スプレッドシートを更新すれば自動で反映されます。
  * 「自分として実行」でデプロイすると、閲覧する社員はスプレッドシートの権限がなくても見られます。
  * 判定ルール（基準点・除外する中高一貫校・Passion+生の扱いなど）は IndexSP.html の中にあります（PC版の Index から取り出したもの）。
@@ -16,15 +18,18 @@ var SOURCES = {
   g3_tests: '中3定期テスト!A1:KN',
   g2_tests: '中2定期テスト!A1:CF',
   g1_tests: '中1定期テスト!A1:CF',
-  class_lessons: 'クラス!A1:M',
-  kobetsu_lessons: '個別!A1:K',
   roster: '生徒の名簿!A1:T'
 };
 
 // なくても動くタブ（登録漏れチェック用・試行）。タブを消したら、画面の「成績表への登録漏れ」が空になるだけ
 var OPTIONAL_SOURCES = ['roster'];
 
-// 「クラス」「個別」タブは、受講科目の判断に使う4つの列だけを画面に渡す（生徒名などは渡さない）
+// 受講科目は「受講科目」タブから読む。タブ名を変えたら、ここも同じ名前に直す
+var CONTRACT_SHEET = '受講科目';
+// 読む行：タイプ 1（通常コース）だけ。授業形態「クラス」→ class_lessons、「個別」→ kobetsu_lessons（集団個別は読まない）
+var CONTRACT_TYPE = '1';
+var CONTRACT_FORMS = { 'クラス': 'class_lessons', '個別': 'kobetsu_lessons' };
+// 画面には、受講科目の判断に使う4つの列だけを渡す（生徒名などは渡さない）。画面は「科目」という見出しで読む
 var LESSON_COLUMNS = ['校舎', '生徒ID', '学年', '科目'];
 var LESSON_SOURCES = ['class_lessons', 'kobetsu_lessons'];
 
@@ -81,10 +86,35 @@ function getRaw_() {
     var sheet = book.getSheetByName(parts[0]);
     if (!sheet && OPTIONAL_SOURCES.indexOf(k) >= 0) { out[k] = []; return; }
     if (!sheet) throw new Error('タブ「' + parts[0] + '」が見つかりません');
-    var values = trimRows_(sheet.getRange(parts[1]).getDisplayValues());
-    if (LESSON_SOURCES.indexOf(k) >= 0) values = pickColumns_(values, parts[0], LESSON_COLUMNS);
-    out[k] = values;
+    out[k] = trimRows_(sheet.getRange(parts[1]).getDisplayValues());
   });
+  var lessons = readContracts_(book);
+  LESSON_SOURCES.forEach(function (k) { out[k] = lessons[k]; });
+  return out;
+}
+
+/**
+ * 「受講科目」タブ（受講契約の一覧）から、class_lessons・kobetsu_lessons の2つの表を作る。
+ * どちらも見出しは 校舎・生徒ID・学年・科目（以前の「クラス」「個別」タブと同じ形なので、画面はそのまま使える）。
+ */
+function readContracts_(book) {
+  var sheet = book.getSheetByName(CONTRACT_SHEET);
+  if (!sheet) throw new Error('タブ「' + CONTRACT_SHEET + '」が見つかりません');
+  var values = trimRows_(sheet.getDataRange().getDisplayValues());
+  pickColumns_(values.slice(0, 1), CONTRACT_SHEET, ['校舎', '生徒ID', '学年', '教科', 'タイプ', '授業形態', '契約区分']); // 見出しがなければ、ここで止まる
+  var head = (values[0] || []).map(function (h) { return String(h).trim(); });
+  var ix = {};
+  ['校舎', '生徒ID', '学年', '教科', 'タイプ', '授業形態', '契約区分'].forEach(function (n) { ix[n] = head.indexOf(n); });
+  var out = {};
+  LESSON_SOURCES.forEach(function (k) { out[k] = [LESSON_COLUMNS.slice()]; });
+  for (var r = 1; r < values.length; r++) {
+    var row = values[r];
+    if (String(row[ix['タイプ']]).trim() !== CONTRACT_TYPE) continue;
+    if (String(row[ix['契約区分']]).trim() === '体験コマ') continue;
+    var k = CONTRACT_FORMS[String(row[ix['授業形態']]).trim()];
+    if (!k || !String(row[ix['生徒ID']]).trim()) continue;
+    out[k].push([row[ix['校舎']], row[ix['生徒ID']], row[ix['学年']], row[ix['教科']]]);
+  }
   return out;
 }
 
@@ -160,7 +190,7 @@ function filterForRooms_(raw, rooms) {
     keep.push(dummy);
     raw[k] = keep;
   });
-  // 「クラス」「個別」は、残した生徒の行だけ（列は 校舎・生徒ID・学年・科目）
+  // 受講科目（クラス・個別の2つの表）は、残した生徒の行だけ（列は 校舎・生徒ID・学年・科目）
   LESSON_SOURCES.forEach(function (k) {
     var v = raw[k] || [];
     raw[k] = v.filter(function (row, i) { return i === 0 || ids[String(row[1] || '').trim()] === true; });
